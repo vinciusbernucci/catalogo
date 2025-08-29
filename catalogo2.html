@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Catálogo de Veículos e Peças</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f4f9; padding: 20px; }
+    h1 { text-align: center; color: #333; }
+    .search-box, .form-box { max-width: 800px; margin: 20px auto; display: flex; flex-direction: column; gap: 10px; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
+    .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    input { padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
+    button { padding: 10px 16px; background: #4F81BD; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 15px; }
+    button:hover { background: #3b6799; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+    th, td { border: 1px solid #ddd; padding: 10px; text-align: left; font-size: 14px; }
+    th { background: #4F81BD; color: #fff; }
+    tr:nth-child(even) { background: #f9f9f9; }
+    .msg { max-width: 800px; margin: 10px auto; text-align: center; font-size: 14px; }
+    .delete-btn { background: #d32f2f; }
+    .delete-btn:hover { background: #a31818; }
+    .edit-btn { background: #6a1b9a; }
+    .edit-btn:hover { background: #4a136d; }
+    .secondary { background: #888; }
+    .secondary:hover { background: #666; }
+    @media (max-width: 720px){ .row{ grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Catálogo de Veículos e Peças</h1>
+
+  <!-- 🔍 Caixa de Pesquisa -->
+  <div class="search-box">
+    <div class="row">
+      <input type="text" id="searchInput" placeholder="Pesquisar por veículo, peça, código, marca, ano ou aplicação...">
+    </div>
+    <div>
+      <button type="button" id="searchBtn">Pesquisar</button>
+      <button type="button" id="clearSearchBtn" class="secondary">Limpar busca</button>
+    </div>
+  </div>
+
+  <!-- ➕ Formulário de Cadastro -->
+  <div class="form-box">
+    <h3 id="formTitle">➕ Inserir Novo Registro</h3>
+    <div class="row">
+      <input type="text" id="veiculo" placeholder="Veículo *">
+      <input type="text" id="ano" placeholder="Ano do Veículo (ex: 2015)">
+      <input type="text" id="peca" placeholder="Peça">
+      <input type="text" id="codigoPeca" placeholder="Código da Peça">
+      <input type="text" id="marcaVeiculo" placeholder="Marca do Veículo">
+      <input type="text" id="marcaPeca" placeholder="Marca da Peça">
+      <input type="text" id="aplicacao" placeholder="Aplicação">
+    </div>
+    <div>
+      <button type="button" id="addBtn">Adicionar</button>
+      <button type="button" id="cancelEditBtn" class="secondary" style="display:none;">Cancelar edição</button>
+    </div>
+  </div>
+
+  <div id="msg" class="msg" role="status"></div>
+
+  <!-- 📋 Tabela de Registros -->
+  <table>
+    <thead>
+      <tr>
+        <th></th>
+        <th>Veículo</th>
+        <th>Ano</th>
+        <th>Peça</th>
+        <th>Código Peça</th>
+        <th>Marca Veículo</th>
+        <th>Marca Peça</th>
+        <th>Aplicação</th>
+        <th style="width:160px;">Ações</th>
+      </tr>
+    </thead>
+    <tbody id="results"></tbody>
+  </table>
+
+  <script>
+    // =============== Configuração da Planilha ===============
+    const SHEET_URL = "COLE_AQUI_SUA_URL_DO_WEB_APP"; // 👈 cole o link do Apps Script publicado
+
+    // =============== Estado & Utilidades ===============
+    let data = [];
+    let currentEditId = null;
+
+    function genId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+
+    function loadData(){
+      const saved = localStorage.getItem('catalogoData');
+      if (saved) { try { data = JSON.parse(saved) || []; } catch(e) { data = []; } }
+      if (!Array.isArray(data)) data = [];
+    }
+
+    function saveData(){ localStorage.setItem('catalogoData', JSON.stringify(data)); }
+
+    function setMsg(text, ok=true){
+      const el = document.getElementById('msg');
+      el.textContent = text;
+      el.style.color = ok ? '#2e7d32' : '#c62828';
+      if (text) setTimeout(() => { el.textContent = ''; }, 2500);
+    }
+
+    function clearForm(){
+      ['veiculo','ano','peca','codigoPeca','marcaVeiculo','marcaPeca','aplicacao'].forEach(id=> document.getElementById(id).value='');
+    }
+
+    // =============== Sincronização com Planilha ===============
+    async function syncToSheet(item){
+      try {
+        await fetch(SHEET_URL, {
+          method: "POST",
+          body: JSON.stringify(item),
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (err) {
+        console.error("Falha ao sincronizar com planilha:", err);
+      }
+    }
+
+    async function mergeFromSheet(){
+      try {
+        const res = await fetch(SHEET_URL);
+        const rows = await res.json();
+        const sheetData = rows.slice(1).map(r => ({
+          id: r[0],
+          veiculo: r[1],
+          ano: r[2],
+          peca: r[3],
+          codigoPeca: r[4],
+          marcaVeiculo: r[5],
+          marcaPeca: r[6],
+          aplicacao: r[7]
+        }));
+        const ids = new Set(data.map(d => d.id));
+        sheetData.forEach(item => { if (!ids.has(item.id)) data.push(item); });
+        saveData();
+        renderTable(data);
+      } catch (err) {
+        console.error("Erro ao carregar da planilha:", err);
+      }
+    }
+
+    // =============== Renderização ===============
+    function renderTable(items){
+      const tbody = document.getElementById('results');
+      tbody.innerHTML = '';
+      if (!items || items.length === 0){
+        tbody.innerHTML = '<tr><td colspan="9">Nenhum resultado encontrado.</td></tr>';
+        return;
+      }
+      items.forEach(item => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><input type="checkbox" class="row-select" data-id="${item.id}"></td>
+          <td>${item.veiculo || ''}</td>
+          <td>${item.ano || ''}</td>
+          <td>${item.peca || ''}</td>
+          <td>${item.codigoPeca || ''}</td>
+          <td>${item.marcaVeiculo || ''}</td>
+          <td>${item.marcaPeca || ''}</td>
+          <td>${item.aplicacao || ''}</td>
+          <td>
+            <button class="edit-btn" data-action="edit" data-id="${item.id}">Editar</button>
+            <button class="delete-btn" data-action="delete" data-id="${item.id}">Excluir</button>
+          </td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    document.getElementById('results').addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const id = btn.getAttribute('data-id');
+      const action = btn.getAttribute('data-action');
+      if (action === 'delete') handleDelete(id);
+      if (action === 'edit') startEdit(id);
+    });
+
+    // =============== Busca ===============
+    function currentTerm(){ return (document.getElementById('searchInput').value || '').trim().toLowerCase(); }
+
+    function search(){
+      const term = currentTerm();
+      if (!term){ renderTable(data); return; }
+      const keywords = term.split(/\s+/).filter(Boolean);
+      const filtered = data.filter(item => {
+        const combined = `${item.veiculo||''} ${item.ano||''} ${item.peca||''} ${item.codigoPeca||''} ${item.marcaVeiculo||''} ${item.marcaPeca||''} ${item.aplicacao||''}`.toLowerCase();
+        return keywords.every(kw => combined.includes(kw));
+      });
+      renderTable(filtered);
+    }
+
+    function clearSearch(){ document.getElementById('searchInput').value=''; renderTable(data); }
+
+    // =============== Adicionar / Editar ===============
+    function addOrSave(){
+      const veiculo = (document.getElementById('veiculo').value||'').trim();
+      const ano = (document.getElementById('ano').value||'').trim();
+      const peca = (document.getElementById('peca').value||'').trim();
+      const codigoPeca = (document.getElementById('codigoPeca').value||'').trim();
+      const marcaVeiculo = (document.getElementById('marcaVeiculo').value||'').trim();
+      const marcaPeca = (document.getElementById('marcaPeca').value||'').trim();
+      const aplicacao = (document.getElementById('aplicacao').value||'').trim();
+
+      if (!veiculo && !currentEditId){ setMsg('Informe pelo menos o VEÍCULO.', false); return; }
+
+      if (currentEditId){
+        const idx = data.findIndex(i => String(i.id) === String(currentEditId));
+        if (idx > -1){
+          const prev = data[idx];
+          data[idx] = { ...prev, veiculo, ano, peca, codigoPeca, marcaVeiculo, marcaPeca, aplicacao };
+          saveData();
+          finishEdit();
+          currentTerm() ? search() : renderTable(data);
+          setMsg('Registro atualizado!');
+          syncToSheet(data[idx]);
+        }
+      } else {
+        const novo = { id: genId(), veiculo, ano, peca, codigoPeca, marcaVeiculo, marcaPeca, aplicacao };
+        data.push(novo);
+        saveData();
+        clearForm();
+        currentTerm() ? search() : renderTable(data);
+        setMsg('Registro adicionado!');
+        syncToSheet(novo);
+      }
+    }
+
+    function startEdit(id){
+      const item = data.find(i => String(i.id) === String(id));
+      if (!item) return;
+      currentEditId = id;
+      document.getElementById('formTitle').textContent = '✏️ Editar Registro';
+      document.getElementById('addBtn').textContent = 'Salvar';
+      document.getElementById('cancelEditBtn').style.display = 'inline-block';
+      document.getElementById('veiculo').value = item.veiculo || '';
+      document.getElementById('ano').value = item.ano || '';
+      document.getElementById('peca').value = item.peca || '';
+      document.getElementById('codigoPeca').value = item.codigoPeca || '';
+      document.getElementById('marcaVeiculo').value = item.marcaVeiculo || '';
+      document.getElementById('marcaPeca').value = item.marcaPeca || '';
+      document.getElementById('aplicacao').value = item.aplicacao || '';
+    }
+
+    function finishEdit(){
+      currentEditId = null;
+      document.getElementById('formTitle').textContent = '➕ Inserir Novo Registro';
+      document.getElementById('addBtn').textContent = 'Adicionar';
+      document.getElementById('cancelEditBtn').style.display = 'none';
+      clearForm();
+    }
+
+    document.getElementById('cancelEditBtn').addEventListener('click', () => finishEdit());
+
+    // =============== Excluir ===============
+    function handleDelete(id){
+      if (!id) return;
+      const idx = data.findIndex(it => String(it.id) === String(id));
+      if (idx > -1){
+        data.splice(idx, 1);
+        saveData();
+        renderTable(data);
+        setMsg('Registro excluído!');
+        if (currentEditId === id) finishEdit();
+      }
+    }
+
+    // =============== Inicialização & Eventos ===============
+    loadData();
+    mergeFromSheet();
+    renderTable(data);
+
+    document.getElementById('searchBtn').addEventListener('click', search);
+    document.getElementById('clearSearchBtn').addEventListener('click', clearSearch);
+    document.getElementById('addBtn').addEventListener('click', addOrSave);
+    document.getElementById('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+    document.querySelectorAll('.form-box input').forEach(inp => { inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') addOrSave(); }); });
+  </script>
+</body>
+</html>
